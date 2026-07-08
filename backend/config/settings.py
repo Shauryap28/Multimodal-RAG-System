@@ -10,7 +10,7 @@ GROQ_API_KEY = os.getenv("GROQ_API_KEY")
 
 # --- Models ---
 EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
-GROQ_TEXT_MODEL = "llama-3.3-70b-versatile"    # text RAG (Phases 1, 2, YouTube)
+GROQ_TEXT_MODEL = "openai/gpt-oss-120b"          # text RAG (replaces deprecated llama-3.3-70b-versatile)
 GEMINI_VISION_MODEL = "gemini-2.5-flash"        # vision tasks (Phase 3)
 
 # --- Chunking ---
@@ -46,7 +46,7 @@ HYBRID_RRF_C = 30
 
 # --- Generation ---
 # Per-query answers stay short to save free-tier tokens.
-MAX_OUTPUT_TOKENS = 512
+MAX_OUTPUT_TOKENS = 1536
 # Image descriptions are a ONE-TIME ingestion cost and should be complete,
 # so they get a much larger budget than per-query answers.
 VISION_MAX_OUTPUT_TOKENS = 2048

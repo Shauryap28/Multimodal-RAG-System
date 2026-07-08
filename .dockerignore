@@ -1,0 +1,20 @@
+# Virtualenv and caches
+venv/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local data (persisted via named volumes, not baked into the image)
+data/
+
+# Secrets (injected at runtime via env_file, never copied into layers)
+.env
+.env.*
+
+# Git and editor
+.git/
+.gitignore
+.vscode/
+
+# Docs (not needed at runtime)
+*.md

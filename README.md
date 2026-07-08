@@ -7,6 +7,19 @@ whatever you fed in, with the sources each answer drew on.
 
 ---
 
+## Highlights
+
+- **Six input types, one Q&A core** - text PDFs, scanned PDFs, text images, visual/handwritten content, invoices/forms, and YouTube transcripts all flow into the same retrieval + answer pipeline.
+- **Tiered OCR/Vision routing** - free local OCR (EasyOCR) for typed text; Gemini Vision for handwriting, charts, and structured extraction. The right tool per input, not one model forced to do everything.
+- **Hybrid retrieval** - dense semantic search fused with BM25 keyword search, so exact tokens (SKUs, emails, codes) that embeddings miss are still found. Added only after an eval *measured* the gap.
+- **Grounded answers with citations** - every answer lists the documents/pages it came from.
+- **Conversational** - follow-up questions ("what is its total?") resolve against chat history before retrieval.
+- **Evaluation-driven** - a test harness with probes decided which optimizations to build (hybrid) and which to skip (reranker), on measured evidence.
+- **Two-tier, containerized** - a FastAPI service (all the RAG logic) behind a thin Streamlit client, runnable with one `docker compose up`.
+- **Free to run** - Groq and Gemini free tiers, local embeddings and OCR; no paid infrastructure.
+
+---
+
 ## Architecture
 
 A two-tier system. A thin Streamlit UI talks over HTTP to a FastAPI service that
@@ -20,7 +33,7 @@ Streamlit UI  ──HTTP / JSON──►  FastAPI service
                                  ├─ owns embeddings · ChromaDB · LLM clients
                                  └─ six pipelines → chunk → BGE-small embeddings
                                     → ChromaDB → MMR retrieval → LCEL chain
-                                    → Groq Llama 3.3 70B answer (+ sources)
+                                    → Groq gpt-oss-120b answer (+ sources)
 ```
 
 ---
@@ -37,7 +50,7 @@ Streamlit UI  ──HTTP / JSON──►  FastAPI service
 | YouTube | auto-generated transcript | youtube-transcript-api |
 
 All six converge on the same core: chunk → BGE-small embeddings → ChromaDB →
-MMR retrieval → LCEL chain → Groq Llama 3.3 70B answer.
+MMR retrieval → LCEL chain → Groq gpt-oss-120b answer.
 
 **Retrieval, conversation & management features:**
 - **Source attribution** - each answer lists the documents/pages it was grounded in.
@@ -65,12 +78,16 @@ MMR retrieval → LCEL chain → Groq Llama 3.3 70B answer.
 | Embeddings | BGE-small-en-v1.5 (local, 384-dim) |
 | Vector store | ChromaDB (HNSW, cosine) |
 | Retrieval | MMR (dense) + BM25 keyword, fused via reciprocal rank fusion; optional per-document metadata filter |
-| LLM (text RAG) | Groq Llama 3.3 70B |
+| LLM (text RAG) | Groq gpt-oss-120b |
 
 ---
 
 ## Setup
 
+**Prerequisites:** either **Docker** (recommended - simplest), or **Python 3.12**
+for a local install. Two free API keys are required (below).
+
+**Get the code and install (local Python path):**
 ```bash
 git clone https://github.com/<you>/multimodal-document-intelligence-system.git
 cd multimodal-document-intelligence-system
@@ -81,12 +98,17 @@ venv\Scripts\activate          # Windows
 
 pip install -r requirements.txt
 ```
+(For Docker you can skip the venv/pip step - the image installs everything.)
 
-Two free API keys go in a `.env` file at the project root:
+**API keys** - create a `.env` file at the project root:
 ```
-GROQ_API_KEY=gsk_...           # https://console.groq.com/keys      (text RAG)
-GOOGLE_API_KEY=...             # https://aistudio.google.com/apikey  (vision)
+GROQ_API_KEY=gsk_...           # https://console.groq.com/keys      (text answers)
+GOOGLE_API_KEY=AIza...         # https://aistudio.google.com/apikey  (vision)
 ```
+> Match the key **names exactly** (all caps, no spaces around `=`, no quotes) and
+> save the file with **LF** line endings. Windows tolerates casing/format quirks;
+> Linux containers do not - a mismatch like `GOOGLE_API_Key` silently reads as
+> "not set" inside Docker.
 
 ---
 
@@ -113,7 +135,64 @@ thereafter. Groq and Gemini are API-based (no local model).
 
 ---
 
-## Project layout
+## Run with Docker
+
+The API and UI ship as two containers from one image, wired together by Compose.
+With Docker installed and a `.env` present at the project root:
+
+```bash
+docker compose up --build
+#   UI  -> http://localhost:8501
+#   API -> http://localhost:8000/docs
+```
+
+The UI reaches the API at `http://api:8000` (Compose service DNS), the API keys
+are injected from `.env` at runtime (never baked into the image), and named
+volumes persist the ChromaDB index, uploaded files, and the model caches - so
+`docker compose down && docker compose up` keeps your data and doesn't
+re-download models. First boot pulls ~250 MB of models, so the UI waits on a
+healthcheck until the API is warm.
+
+> Single-user demo setup: one uvicorn worker, no auth/HTTPS/reverse proxy, and a
+> single shared image (the UI carries the backend deps it doesn't use). Splitting
+> into separate API/UI images and adding a process manager would be the next step
+> for real deployment.
+
+---
+
+## Using the app
+
+Once the UI is open (`http://localhost:8501`), the flow is: **pick an input type → add the document → ask questions.**
+
+### 1. Choose the right input type
+
+The sidebar's "What kind of input?" selector routes your file to the right pipeline. Picking the correct one matters - each is tuned for a different input shape:
+
+| Your input | Choose | What it does | Ask it |
+|---|---|---|---|
+| PDF with selectable text (reports, papers) | **Text PDF** | extracts text + tables | content questions |
+| Scanned PDF / no selectable text | **Scanned PDF** | OCR (EasyOCR) | content questions |
+| Photo/screenshot of **typed text** | **Image (text)** | OCR (EasyOCR) - extracts the literal text | content questions ("what does it say about X") |
+| Chart, diagram, handwriting, or "**what is in this image?**" | **Visual / Handwritten** | Gemini Vision - *describes* the image | content **and** "what is this?" questions |
+| Receipt, bill, form | **Invoice / Form** | Gemini Vision - extracts structured fields | "what's the total / vendor / date" |
+| A YouTube video | **YouTube** | fetches the transcript | questions about what was said |
+
+> **Important:** "Image (text)" stores the *text inside* the image, not a description of it - so "what is in the image?" will answer "I don't know." For that kind of question, or for charts/diagrams/handwriting, use **Visual / Handwritten**, which produces a description Gemini can answer from.
+
+### 2. Add the document
+
+For files: choose the file and click **Process**. For YouTube: paste the URL and click **Process video**. You'll get a confirmation with the number of chunks indexed. A document already in the store won't be added twice (you'll see an "already indexed" notice).
+
+### 3. Ask questions
+
+Type in the chat box. Every answer includes a collapsible **Sources** panel showing the documents/pages it drew on. **Follow-ups work** - after "what is this invoice about?" you can ask "what is its total?" and the reference resolves.
+
+### 4. Scope, and manage
+
+- **Ask about** (dropdown above the chat) - scope questions to one document, or "All documents". Scoping avoids interference when you have several documents loaded.
+- **Manage** (sidebar) - see the chunk count, **delete** a single document, or **clear** the whole store.
+
+
 
 ```
 backend/

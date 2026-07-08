@@ -1,0 +1,45 @@
+# Two services from one shared image:
+#   api - FastAPI (owns the RAG logic + ChromaDB)
+#   ui  - Streamlit thin client, reaches the API at http://api:8000
+#
+#   docker compose up --build
+#   UI  -> http://localhost:8501
+#   API -> http://localhost:8000/docs
+
+services:
+  api:
+    build: .
+    image: mdis:latest
+    command: uvicorn backend.api.main:app --host 0.0.0.0 --port 8000
+    env_file: .env                 # GROQ_API_KEY / GOOGLE_API_KEY injected at runtime
+    ports:
+      - "8000:8000"                # exposes /docs on the host (optional)
+    volumes:
+      - chroma_db:/app/data/chroma_db     # index survives restarts
+      - uploads:/app/data/uploads         # uploaded files survive restarts
+      - model_cache:/root/.cache          # HF / torch / sentence-transformers models
+      - easyocr_cache:/root/.EasyOCR      # EasyOCR models
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 180s           # first boot downloads ~250MB of models
+
+  ui:
+    image: mdis:latest             # reuse the image the api service built
+    command: streamlit run frontend/streamlit_app.py --server.address 0.0.0.0 --server.port 8501
+    environment:
+      - API_BASE_URL=http://api:8000
+    ports:
+      - "8501:8501"
+    depends_on:
+      api:
+        condition: service_healthy # UI waits until the API is warm and reachable
+
+volumes:
+  chroma_db:
+  uploads:
+  model_cache:
+  easyocr_cache:

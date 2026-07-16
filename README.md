@@ -275,7 +275,6 @@ and the reranker was deferred.
 
 ## Future work
 
-- **Containerization** - Docker + docker-compose to run the API and UI together.
 - **Auto doc-type router** - heuristic detection instead of the manual selector.
 - **Reranker** - a cross-encoder second stage, to be added only if evaluation shows it helps.
 - **Multilingual** - BGE-M3 embeddings and multilingual OCR.
